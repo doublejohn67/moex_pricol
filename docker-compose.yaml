@@ -1,0 +1,123 @@
+services:
+  questdb:
+    image: questdb/questdb:latest
+    container_name: questdb
+    ports:
+      - "9001:9000"
+      - "8812:8812"
+      - "9003:9003"  # Prometheus metrics endpoint
+    environment:
+      - JAVA_OPTS=-Xms512m -Xmx4000m
+      - QDB_CAIRO_MAX_SWAP_FILE_COUNT=500
+      - QDB_TELEMETRY_ENABLED=false
+      - QDB_PROMETHEUS_ENABLED=true
+      - QDB_PROMETHEUS_PORT=9003
+      - QDB_PG_CONNECTION_POOL_SIZE=4
+      - QDB_CAIRO_MAX_UNCOMMITTED_ROWS=1000
+      - QDB_CAIRO_COMMIT_LAG=100ms
+    mem_limit: 12g
+    memswap_limit: 14g  # Allows additional 2 GB of swap
+    deploy:
+      resources:
+        limits:
+          memory: 12g
+        reservations:
+          memory: 2g
+    volumes:
+      - ./questdbdata:/var/lib/questdb
+      - type: tmpfs
+        target: /var/lib/questdb/db/txn_log
+        tmpfs:
+          size: 512m
+
+
+  grafana:
+    image: grafana/grafana-oss
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-storage:/var/lib/grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    depends_on:
+      - prometheus
+  
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+  
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+  
+  node-exporter:
+    image: prom/node-exporter
+    container_name: node-exporter
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.rootfs=/rootfs'
+      - '--path.sysfs=/host/sys'
+
+  divparser_populator:
+    container_name: divparser_populator
+    build: python_services/
+    env_file: .env
+    command: python3 Populators/DIVPARSER_Populator_MAIN.py
+    depends_on:
+      - questdb
+    environment:
+      - DOTENV_PATH=.env
+      - QDB_CLIENT_CONF=http::addr=questdb:9000;username=admin;password=quest;
+      - DB_HOST=questdb
+      - DB_PORT=8812
+      - DB_NAME=qdb
+      - DB_USER=admin
+      - DB_PASSWORD=quest
+    volumes:
+      - ./LOGS:/app/LOGS
+      - ./python_services:/app
+
+  # micex_populator:
+  #   container_name: micex_populator
+  #   build: python_services/
+  #   env_file: .env
+  #   command: python3 Populators/MICEX_Populator_MAIN.py
+  #   depends_on:
+  #     - questdb
+  #   environment:
+  #     - DOTENV_PATH=.env
+  #     - QDB_CLIENT_CONF=http::addr=questdb:9000;username=admin;password=quest;
+  #     - DB_HOST=questdb
+  #     - DB_PORT=8812
+  #     - DB_NAME=qdb
+  #     - DB_USER=admin
+  #     - DB_PASSWORD=quest
+  #   volumes:
+  #     - ./LOGS:/app/LOGS
+  #     - ./python_services:/app
+
+volumes:
+  questdbdata:
+  grafana-storage:
+  LOGS:
